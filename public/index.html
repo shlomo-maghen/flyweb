@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flyweb</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="dash">
+  <header><h1>flyweb sites</h1><button class="primary" id="new">New site</button></header>
+  <ul id="sites"></ul>
+  <p class="muted" id="empty" hidden>No sites yet. Create one and describe it in plain language.</p>
+</div>
+<script>
+const list = document.getElementById('sites');
+fetch('/api/sites').then((r) => r.json()).then((sites) => {
+  document.getElementById('empty').hidden = sites.length > 0;
+  for (const s of sites) {
+    const li = document.createElement('li'), a = document.createElement('a'), small = document.createElement('small');
+    a.href = '/edit/' + s.id;
+    a.textContent = s.title || 'Untitled site';
+    small.textContent = (s.built ? '' : 'Not built · ') + (s.prompt || 'Empty prompt');
+    a.append(small); li.append(a); list.append(li);
+  }
+});
+document.getElementById('new').onclick = async () => {
+  const r = await fetch('/api/sites', { method: 'POST' });
+  location.href = '/edit/' + (await r.json()).id;
+};
+</script>
+</body>
+</html>

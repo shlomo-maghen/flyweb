@@ -1,0 +1,20 @@
+{
+  "name": "flyweb",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prompt-to-website research server: a plain-language site prompt is compiled into a component spec and rendered as web pages.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/main.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}

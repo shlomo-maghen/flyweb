@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site prompt – flyweb</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="editor">
+  <div class="pane left">
+    <div class="bar">
+      <a href="/">← Sites</a>
+      <span class="grow muted" id="status"></span>
+      <button class="primary" id="build">Build site</button>
+    </div>
+    <textarea id="prompt" spellcheck="true" aria-label="Site prompt" placeholder="Describe your website. For example:
+
+home page: slideshow of my pics. under that list my hours and phone number. at the top of the page show a link to a reservation form. the reservation form should ask for name, number, party size, and show a date picker"></textarea>
+    <div class="notes">
+      <section id="error-box" hidden><h2>Build failed</h2><div id="error"></div></section>
+      <section id="questions-box" hidden>
+        <h2>Questions about your prompt</h2>
+        <div id="questions"></div>
+        <button id="apply">Write answers into the prompt and rebuild</button>
+      </section>
+      <section id="changes-box" hidden><h2>Edits made to your prompt</h2><ul id="changes"></ul></section>
+      <section id="warnings-box" hidden><h2>Repairs made to the generated site</h2><ul id="warnings"></ul></section>
+      <section id="history-box" hidden><details><summary>Prompt history</summary><ul id="history"></ul></details></section>
+    </div>
+  </div>
+  <div class="pane">
+    <div class="bar">
+      <div id="routes" class="grow"></div>
+      <span id="stale" hidden>Prompt has unbuilt edits</span>
+      <a id="open" target="_blank" rel="noopener" hidden>Open site ↗</a>
+    </div>
+    <iframe id="preview" title="Site preview"></iframe>
+  </div>
+</div>
+<script src="/assets/editor.js"></script>
+</body>
+</html>
