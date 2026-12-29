@@ -2,9 +2,22 @@
 
 Research project: go straight from a plain-language **site prompt** to a working website.
 
-    home page: slideshow of my pics. under that list my hours and phone number.
-    at the top of the page show a link to a reservation form. the reservation form
-    should ask for name, number, party size, and show a date picker
+    a website for my japan tour business
+
+    list my services:
+    - I book trips for you totally hands off.
+    - i build your itinerary
+    - i consult with you about your japan trip
+
+    at the top add a link to a contact form. the form should have the title: contact me to find out more. Ask for name, number, and their travel date.
+
+    Theme: bamboo forest, prefer green and brown, dark theme
+
+The site it builds, with the "Generated design" option on:
+
+![Home page with a contact link and the list of services](docs/japan_1.png)
+
+![Contact form asking for name, number and travel date](docs/japan_2.png)
 
 ## Run
 
