@@ -1,10 +1,15 @@
 // Minimal client for OpenAI-compatible chat completions (Ollama, OpenRouter, ...), JSON output only.
 
+import { noLog, timer } from './log.ts';
+import type { Log } from './log.ts';
+
 export interface ChatRequest { system: string; user: string; schemaName: string; schema: object }
 /** Sends one system+user exchange and resolves the model's reply parsed as JSON. */
 export type Chat = (req: ChatRequest) => Promise<unknown>;
 
-export interface LlmConfig { baseUrl: string; apiKey: string; model: string; timeoutMs: number }
+export interface LlmConfig { baseUrl: string; apiKey: string; model: string; timeoutMs: number;
+  /** Sent as reasoning_effort when set. "none" stops thinking models from spending the token limit before they answer. */
+  reasoning?: string }
 
 export class LlmError extends Error {}
 
@@ -14,6 +19,7 @@ export function configFromEnv(env: Record<string, string | undefined>): LlmConfi
     apiKey: env.LLM_API_KEY || '',
     model: env.LLM_MODEL || 'qwen2.5:7b',
     timeoutMs: Number(env.LLM_TIMEOUT_MS) || 600_000,
+    reasoning: env.LLM_REASONING || '',
   };
 }
 
@@ -35,6 +41,7 @@ async function post(cfg: LlmConfig, req: ChatRequest, mode: Mode): Promise<Respo
   const body = {
     model: cfg.model,
     temperature: 0,
+    ...(cfg.reasoning ? { reasoning_effort: cfg.reasoning } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: req.user }],
     response_format: mode === 'schema'
       ? { type: 'json_schema', json_schema: { name: req.schemaName, strict: true, schema: req.schema } }
@@ -53,28 +60,61 @@ async function post(cfg: LlmConfig, req: ChatRequest, mode: Mode): Promise<Respo
   }
 }
 
-export function makeChat(cfg: LlmConfig): Chat {
+interface Completion {
+  choices?: { message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown }; finish_reason?: unknown }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+export function makeChat(cfg: LlmConfig, log: Log = noLog): Chat {
   // Remembered once a provider rejects json_schema, so later calls skip the failed attempt.
   let mode: Mode = 'schema';
+  const attemptPost = async (req: ChatRequest): Promise<Response> => {
+    const elapsed = timer();
+    log('llm ' + req.schemaName + ': waiting for ' + cfg.model + ' (' + mode + ' mode)');
+    try {
+      return await post(cfg, req, mode);
+    } catch (e) {
+      log('llm ' + req.schemaName + ': failed after ' + elapsed() + ': ' + (e as Error).message);
+      throw e;
+    }
+  };
   return async (req) => {
+    const tag = 'llm ' + req.schemaName + ': ';
     let lastError = '';
     for (let attempt = 0; attempt < 2; attempt++) {
-      let res = await post(cfg, req, mode);
+      const elapsed = timer();
+      let res = await attemptPost(req);
       if (mode === 'schema' && (res.status === 400 || res.status === 422)) {
+        log(tag + 'HTTP ' + res.status + ', provider rejected json_schema; switching to json mode');
         mode = 'json';
-        res = await post(cfg, req, mode);
+        res = await attemptPost(req);
       }
       const text = await res.text();
       if (!res.ok) {
+        log(tag + 'HTTP ' + res.status + ' after ' + elapsed());
         const hint = res.status === 404 ? ' If this is Ollama, run: ollama pull ' + cfg.model : '';
         throw new LlmError('The LLM returned HTTP ' + res.status + ' for model ' + cfg.model + ': ' + text.slice(0, 300) + hint);
       }
       try {
-        const content = (JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content;
+        const reply = JSON.parse(text) as Completion;
+        const choice = reply.choices?.[0];
+        const content = choice?.message?.content;
+        log(tag + 'replied in ' + elapsed()
+          + (reply.usage ? ', ' + (reply.usage.prompt_tokens ?? '?') + ' tokens in, ' + (reply.usage.completion_tokens ?? '?') + ' out' : '')
+          + (choice?.finish_reason === 'length' ? ', CUT OFF at the token limit' : ''));
+        if (choice?.finish_reason === 'length') {
+          // The same request would be cut off again, so this is not retried.
+          const thinking = !content && !!(choice.message?.reasoning || choice.message?.reasoning_content);
+          throw new LlmError(thinking
+            ? 'The LLM reached the token limit while still thinking, before it answered. Set LLM_REASONING=none in .env to turn thinking off.'
+            : 'The LLM\'s reply was cut off at the token limit. A larger context length may help.');
+        }
         if (typeof content !== 'string') throw new SyntaxError('no message content');
         return parseJson(content);
       } catch (e) {
+        if (e instanceof LlmError) throw e;
         lastError = (e as Error).message;
+        log(tag + 'invalid JSON (' + lastError + ')' + (attempt === 0 ? ', retrying' : ', giving up'));
       }
     }
     throw new LlmError('The LLM did not return valid JSON (' + lastError + ').');

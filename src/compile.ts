@@ -1,4 +1,4 @@
-// Site prompt -> (revised prompt, open questions) -> site spec.
+// Site prompt -> (proposed rewrite, open questions) -> owner approves -> site spec.
 import { readFileSync } from 'node:fs';
 import type { Chat } from './llm.ts';
 import { normalizeSite, siteSchema } from './spec.ts';
@@ -13,7 +13,8 @@ export const MAX_PROMPT_CHARS = 20_000;
 export interface Question { question: string; options: string[] }
 export interface Answer { question: string; answer: string }
 export interface Clarified { prompt: string; changes: string[]; questions: Question[] }
-export interface Build extends Clarified { site: Site; warnings: string[] }
+/** A rewrite waiting for the owner's approval. basedOn is the owner's text it was made from. */
+export interface Proposal extends Clarified { basedOn: string }
 
 const clarifySchema = {
   type: 'object',
@@ -37,7 +38,7 @@ const clarifySchema = {
 const strings = (v: unknown, max: number): string[] =>
   (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, max)).filter(Boolean);
 
-/** Asks the model to edit the prompt so it is unambiguous, folding in any answers from the owner. */
+/** Asks the model for a less ambiguous version of the prompt, folding in any answers. The result is only a proposal. */
 export async function clarify(chat: Chat, prompt: string, answers: Answer[] = []): Promise<Clarified> {
   let user = 'SITE PROMPT:\n<<<\n' + prompt + '\n>>>';
   if (answers.length) {
@@ -62,11 +63,4 @@ export async function clarify(chat: Chat, prompt: string, answers: Answer[] = []
 export async function compileSite(chat: Chat, prompt: string): Promise<{ site: Site; warnings: string[] }> {
   const raw = await chat({ system: COMPILE_SYSTEM, user: 'SITE PROMPT:\n<<<\n' + prompt + '\n>>>', schemaName: 'site_spec', schema: siteSchema });
   return normalizeSite(raw);
-}
-
-/** The site is always built from the revised prompt, even with questions open: they refine it, they do not block it. */
-export async function build(chat: Chat, prompt: string, answers: Answer[] = []): Promise<Build> {
-  const clarified = await clarify(chat, prompt, answers);
-  const compiled = await compileSite(chat, clarified.prompt);
-  return { ...clarified, ...compiled };
 }

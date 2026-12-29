@@ -63,3 +63,26 @@ test('reports provider errors and unreachable servers as LlmError', async (t) =>
   const dead = makeChat({ baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', model: 'm', timeoutMs: 5000 });
   await assert.rejects(dead(request), /Cannot reach the LLM/);
 });
+
+test('sends reasoning_effort only when configured, and does not retry a reply that was cut off', async (t) => {
+  const bodies: any[] = [];
+  const message: Record<string, unknown> = { content: '', reasoning: 'Let me think' };
+  const server = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const c of req) text += c;
+    bodies.push(JSON.parse(text));
+    res.end(JSON.stringify({ choices: [{ message, finish_reason: 'length' }] }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const cfg = { baseUrl: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, apiKey: '', model: 'm', timeoutMs: 5000 };
+
+  await assert.rejects(makeChat(cfg)(request), /still thinking.*LLM_REASONING=none/);
+  assert.equal(bodies.length, 1);
+  assert.ok(!('reasoning_effort' in bodies[0]));
+
+  message.content = '{"html":"<p>';
+  await assert.rejects(makeChat({ ...cfg, reasoning: 'none' })(request), /cut off at the token limit/);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].reasoning_effort, 'none');
+});

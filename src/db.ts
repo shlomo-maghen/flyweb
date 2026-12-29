@@ -1,7 +1,8 @@
 // Storage. Everything is keyed by site id so many owners' sites can live in one database.
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
-import type { Build, Question } from './compile.ts';
+import type { Proposal, Question } from './compile.ts';
+import type { Design } from './design.ts';
 import type { Site } from './spec.ts';
 
 export interface SiteRecord {
@@ -11,12 +12,18 @@ export interface SiteRecord {
   /** The prompt text the current spec was compiled from; differs from prompt when there are unbuilt edits. */
   builtPrompt: string | null;
   site: Site | null;
+  /** Generated HTML and CSS for site, or null when it has the standard design. */
+  design: Design | null;
   questions: Question[];
   changes: string[];
   warnings: string[];
+  /** The model's rewrite awaiting approval; null once the prompt no longer matches the text it was made from. */
+  proposal: Proposal | null;
   updatedAt: string;
 }
 export interface PromptVersion { id: number; author: 'user' | 'llm'; note: string; prompt: string; createdAt: string }
+
+export interface BuildResult { prompt: string; site: Site; design: Design | null; changes: string[]; questions: Question[]; warnings: string[] }
 
 type Row = Record<string, unknown>;
 
@@ -33,15 +40,27 @@ export function openDb(path: string) {
     "  note TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));",
     'CREATE INDEX IF NOT EXISTS prompt_versions_site ON prompt_versions(site_id, id);',
   ].join('\n'));
+  // Columns added after the first release, for databases that lack them.
+  const columns = db.prepare('PRAGMA table_info(sites)').all().map((col) => (col as Row).name);
+  for (const name of ['proposal', 'design']) {
+    if (!columns.includes(name)) db.exec('ALTER TABLE sites ADD COLUMN ' + name + ' TEXT');
+  }
+
+  const liveProposal = (r: Row): Proposal | null => {
+    const p = r.proposal ? (JSON.parse(r.proposal as string) as Proposal) : null;
+    return p && p.basedOn.trim() === (r.prompt as string).trim() ? p : null;
+  };
 
   const toRecord = (r: Row): SiteRecord => ({
     id: r.id as string,
     prompt: r.prompt as string,
     builtPrompt: r.built_prompt as string | null,
     site: r.spec ? (JSON.parse(r.spec as string) as Site) : null,
+    design: r.design ? (JSON.parse(r.design as string) as Design) : null,
     questions: JSON.parse(r.questions as string),
     changes: JSON.parse(r.changes as string),
     warnings: JSON.parse(r.warnings as string),
+    proposal: liveProposal(r),
     updatedAt: r.updated_at as string,
   });
 
@@ -80,9 +99,15 @@ export function openDb(path: string) {
       return rows.map((r) => ({ id: r.id as number, author: r.author as 'user' | 'llm', note: r.note as string, prompt: r.prompt as string, createdAt: r.created_at as string }));
     },
 
-    saveBuild(id: string, b: Build): void {
-      db.prepare("UPDATE sites SET prompt = ?, built_prompt = ?, spec = ?, questions = ?, changes = ?, warnings = ?, updated_at = datetime('now') WHERE id = ?")
-        .run(b.prompt, b.prompt, JSON.stringify(b.site), JSON.stringify(b.questions), JSON.stringify(b.changes), JSON.stringify(b.warnings), id);
+    /** Stores the model's rewrite beside the owner's text, which is left alone. */
+    saveProposal(id: string, p: Proposal): void {
+      db.prepare('UPDATE sites SET proposal = ? WHERE id = ?').run(JSON.stringify(p), id);
+    },
+
+    /** Leaves prompt alone: the owner may have edited it while the build ran. */
+    saveBuild(id: string, b: BuildResult): void {
+      db.prepare("UPDATE sites SET built_prompt = ?, spec = ?, design = ?, questions = ?, changes = ?, warnings = ?, proposal = NULL, updated_at = datetime('now') WHERE id = ?")
+        .run(b.prompt, JSON.stringify(b.site), b.design && JSON.stringify(b.design), JSON.stringify(b.questions), JSON.stringify(b.changes), JSON.stringify(b.warnings), id);
     },
   };
   return api;

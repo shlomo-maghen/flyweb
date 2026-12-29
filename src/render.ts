@@ -1,5 +1,7 @@
 // Site spec -> HTML. One function per component; everything the spec supplies is escaped.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import type { Design } from './design.ts';
 import type { DataSource, Field, Page, Section, Site } from './spec.ts';
 
 const CSS = readFileSync(new URL('./site.css', import.meta.url), 'utf8');
@@ -80,39 +82,53 @@ const components: Record<Section['type'], (s: Section, ctx: Ctx, source: DataSou
     + '<button type="submit" class="button">' + esc(s.submitLabel) + '</button></form>',
 };
 
-const SLIDESHOW_JS = '<script>for (const el of document.querySelectorAll("[data-slideshow]")) {'
+const SLIDESHOW_JS = 'for (const el of document.querySelectorAll("[data-slideshow]")) {'
   + 'const track = el.querySelector(".slides"); let paused = false;'
   + 'const go = (d) => { const n = track.children.length, i = Math.round(track.scrollLeft / track.clientWidth); track.scrollTo({ left: ((i + d + n) % n) * track.clientWidth, behavior: "smooth" }); };'
   + 'el.querySelector(".prev").onclick = () => go(-1); el.querySelector(".next").onclick = () => go(1);'
   + 'for (const t of ["pointerenter", "focusin"]) el.addEventListener(t, () => paused = true);'
   + 'for (const t of ["pointerleave", "focusout"]) el.addEventListener(t, () => paused = false);'
   + 'if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(() => paused || go(1), 5000);'
-  + '}</script>';
+  + '}';
 
-function shell(site: Site, base: string, pageTitle: string, body: string, extra = ''): string {
+/** Sent with every site page: the slideshow is the only script that may run, and nothing is loaded from elsewhere. */
+export const SITE_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-"
+  + createHash('sha256').update(SLIDESHOW_JS).digest('base64') + "'; form-action 'self'; base-uri 'none'";
+
+function shell(site: Site, base: string, pageTitle: string, body: string, design: Design | null = null, script = ''): string {
   const title = pageTitle && pageTitle !== site.title ? pageTitle + ' – ' + site.title : site.title;
   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-    + '<title>' + esc(title) + '</title><style>' + CSS + '</style></head><body>'
+    + '<title>' + esc(title) + '</title><style>' + CSS + (design ? '\n' + design.css : '') + '</style></head><body>'
     + '<header class="site"><a href="' + esc(base) + '/">' + esc(site.title) + '</a></header>'
-    + '<main>' + body + '</main>' + extra + '</body></html>\n';
+    + '<main>' + body + '</main>' + (script && '<script>' + script + '</script>') + '</body></html>\n';
+}
+
+/** The content of a page: the generated HTML when the design has some for it, otherwise the standard components. */
+export function renderBody(site: Site, page: Page, base: string, design: Design | null = null): string {
+  const sources = new Map(site.dataSources.map((d) => [d.id, d]));
+  const section = (s: Section, index: number) => components[s.type](s, { site, page, base, index }, sources.get(s.data));
+  const generated = design?.pages[page.route];
+  if (generated === undefined) {
+    return (page.route === '/' ? '' : '<h1>' + esc(page.title) + '</h1>') + page.sections.map(section).join('\n');
+  }
+  // cleanHtml escapes quotes in text, so ' href="/' can only be the attribute of a site-relative link.
+  return generated.replaceAll(' href="/', () => ' href="' + esc(base) + '/')
+    .replace(/\{\{[a-z]+-(\d+)\}\}/g, (_m, i: string) => { const s = page.sections[Number(i)]; return s ? section(s, Number(i)) : ''; });
 }
 
 /** base is the URL prefix the site is mounted at ("/s/<id>" today, "" once sites have their own hostnames). */
-export function renderPage(site: Site, page: Page, base: string): string {
-  const sources = new Map(site.dataSources.map((d) => [d.id, d]));
-  const body = (page.route === '/' ? '' : '<h1>' + esc(page.title) + '</h1>')
-    + page.sections.map((s, index) => components[s.type](s, { site, page, base, index }, sources.get(s.data))).join('\n');
+export function renderPage(site: Site, page: Page, base: string, design: Design | null = null): string {
   const hasSlideshow = page.sections.some((s) => s.type === 'slideshow');
-  return shell(site, base, page.route === '/' ? '' : page.title, body, hasSlideshow ? SLIDESHOW_JS : '');
+  return shell(site, base, page.route === '/' ? '' : page.title, renderBody(site, page, base, design), design, hasSlideshow ? SLIDESHOW_JS : '');
 }
 
-export function renderMessage(site: Site, base: string, title: string, bodyHtml: string): string {
-  return shell(site, base, title, '<h1>' + esc(title) + '</h1>' + bodyHtml + '<nav class="links"><a class="button" href="' + esc(base) + '/">Back to home</a></nav>');
+export function renderMessage(site: Site, base: string, title: string, bodyHtml: string, design: Design | null = null): string {
+  return shell(site, base, title, '<h1>' + esc(title) + '</h1>' + bodyHtml + '<nav class="links"><a class="button" href="' + esc(base) + '/">Back to home</a></nav>', design);
 }
 
 /** Form handling is a placeholder: the entry is shown back to the visitor and not stored. */
-export function renderSubmitted(site: Site, base: string, formTitle: string, values: [string, string][]): string {
+export function renderSubmitted(site: Site, base: string, formTitle: string, values: [string, string][], design: Design | null = null): string {
   const rows = values.map(([k, v]) => '<tr><th scope="row">' + esc(k.replace(/_/g, ' ')) + '</th><td>' + esc(v) + '</td></tr>').join('');
   return renderMessage(site, base, 'Thank you', '<p>We received your entry' + (formTitle ? ' for “' + esc(formTitle) + '”' : '') + '.</p>'
-    + '<table class="hours">' + rows + '</table><p><span class="badge">placeholder</span> Form entries are not stored or sent anywhere yet.</p>');
+    + '<table class="hours">' + rows + '</table><p><span class="badge">placeholder</span> Form entries are not stored or sent anywhere yet.</p>', design);
 }
